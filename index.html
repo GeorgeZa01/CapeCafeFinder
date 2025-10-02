@@ -1,0 +1,1007 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Location and Cafe Finder</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Load Leaflet CSS (Open Source Map Library) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    
+    <!-- Inter Font and Custom Styles -->
+    <style>
+        .inter-font { font-family: 'Inter', sans-serif; }
+        .shadow-glow { box-shadow: 0 0 20px rgba(99, 102, 241, 0.6); }
+        #location-app { min-height: 100vh; display: flex; flex-direction: column; padding: 1rem; }
+        #map { width: 100%; height: 400px; background-color: #e0e0e0; }
+        @media (min-width: 640px) { #location-app { padding: 2rem; } }
+        
+        .cafe-item {
+            border-left: 5px solid transparent;
+            transition: all 0.2s;
+        }
+        .cafe-item:hover {
+            background-color: #f0f9ff;
+            border-left: 5px solid #6366f1;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+        }
+        
+        .user-marker-icon .dot {
+             width: 16px; height: 16px; background-color: #4f46e5; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 10px rgba(79, 70, 229, 0.8);
+        }
+        .cafe-marker-icon span { font-size: 24px; filter: drop-shadow(0 1px 3px rgba(0,0,0,0.5)); }
+        .star-rating { font-size: 14px; letter-spacing: -2px; }
+        
+        /* Modal Backdrop */
+        .modal-backdrop {
+            background-color: rgba(0, 0, 0, 0.7);
+            z-index: 100;
+        }
+
+        /* Star Rating Input */
+        .rating-input > input { display: none; }
+        .rating-input > label {
+            color: #d1d5db; /* Gray-400 */
+            font-size: 2rem; 
+            cursor: pointer;
+            transition: color 0.2s;
+        }
+        .rating-input > input:checked ~ label,
+        .rating-input:not(:checked) > label:hover,
+        .rating-input:not(:checked) > label:hover ~ label {
+            color: #fcd34d; /* Amber-300 */
+        }
+    </style>
+</head>
+<body class="bg-gray-800 inter-font">
+
+    <div id="location-app" class="w-full max-w-4xl mx-auto">
+        <h1 class="text-4xl font-extrabold text-indigo-400 mb-6 text-center">
+            🌍 Location and Cafe Finder
+        </h1>
+        <p class="text-sm text-center text-gray-400 italic mb-4">
+            (Locations via OpenStreetMap. Reviews via **Gemini API/Google Search** & **User Community**.)
+        </p>
+
+        <!-- Main Content Card -->
+        <div class="bg-white rounded-xl shadow-2xl p-4 sm:p-6 transition duration-300 hover:shadow-glow mb-6">
+            
+            <p id="auth-status" class="text-sm text-right text-gray-500 mb-2">Auth Status: Initializing...</p>
+
+            <!-- Map Container -->
+            <div id="map" class="rounded-lg shadow-inner mb-4">
+                <div id="map-placeholder" class="h-full w-full flex items-center justify-center text-gray-500 text-center p-8">
+                    Map will load here after location is retrieved.
+                </div>
+            </div>
+            
+            <!-- Manual Location Input Section -->
+            <div class="mb-4 p-4 border border-indigo-200 bg-indigo-50 rounded-lg">
+                <p class="text-sm font-semibold text-indigo-700 mb-2">
+                    Override Location (Enter an address if your browser location is incorrect):
+                </p>
+                <div class="flex">
+                    <input type="text" id="addressInput" placeholder="Enter full address (e.g., 1600 Amphitheatre Pkwy, CA)" class="w-full p-2 border border-indigo-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+            </div>
+            
+            <!-- Controls and Status -->
+            <button id="getLocationBtn" class="w-full py-3 px-4 mb-4 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition duration-150 transform hover:scale-[1.01] focus:outline-none focus:ring-4 focus:ring-indigo-300 focus:ring-opacity-50">
+                1. Search for Cafes (Uses Manual Address if entered, otherwise uses Browser Location)
+            </button>
+
+            <!-- Message/Error Box -->
+            <div id="messageBox" class="p-3 text-sm rounded-lg text-center hidden"></div>
+            
+            <!-- Loading Spinner and Status Area -->
+            <div id="status" class="text-center text-lg font-medium text-gray-500 mb-4 hidden">
+                <svg class="animate-spin h-5 w-5 text-indigo-500 inline-block mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Locating and searching for cafes...
+            </div>
+        </div>
+
+        <!-- Results List -->
+        <div class="bg-white p-4 sm:p-6 rounded-xl shadow-lg">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4">2. Nearby Cafes (<span id="cafeCount" class="text-indigo-600">0</span> Found)</h2>
+            <ul id="cafeList" class="space-y-3">
+                <li id="initial-list-message" class="text-gray-500 text-center py-4 border-dashed border-2 border-gray-200 rounded-lg">
+                    Click the button above to start the search.
+                </li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Review Modal Structure -->
+    <div id="reviewModal" class="modal-backdrop fixed inset-0 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-lg p-6 transform transition-all duration-300 scale-95 opacity-0" id="modalContent">
+            <h3 class="text-2xl font-bold text-indigo-600 mb-2" id="modalCafeName">Cafe Name</h3>
+            <p class="text-sm text-gray-500 mb-4" id="modalCafeAddress">Address</p>
+
+            <form id="reviewForm">
+                <div class="mb-4">
+                    <label class="block text-gray-700 font-semibold mb-2">Your Rating (1-5 Stars)</label>
+                    <div class="rating-input flex flex-row-reverse justify-center">
+                        <!-- Star inputs (reversed for CSS :checked ~ label selector) -->
+                        <input id="star5" type="radio" name="rating" value="5" required /><label for="star5">★</label>
+                        <input id="star4" type="radio" name="rating" value="4" /><label for="star4">★</label>
+                        <input id="star3" type="radio" name="rating" value="3" /><label for="star3">★</label>
+                        <input id="star2" type="radio" name="rating" value="2" /><label for="star2">★</label>
+                        <input id="star1" type="radio" name="rating" value="1" /><label for="star1">★</label>
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <label for="reviewComment" class="block text-gray-700 font-semibold mb-2">Comment (Optional)</label>
+                    <textarea id="reviewComment" rows="3" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500" placeholder="Tell us what you liked!"></textarea>
+                </div>
+                
+                <div id="modalReviewStatus" class="text-sm text-center text-red-500 mb-4 hidden"></div>
+
+                <div class="flex justify-between items-center space-x-4">
+                    <button type="button" id="closeModalBtn" class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition duration-150">
+                        Cancel
+                    </button>
+                    <button type="submit" class="px-6 py-2 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition duration-150">
+                        Submit Review
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Load Firebase and Leaflet JavaScript -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, query, collection, onSnapshot, serverTimestamp, setLogLevel, getDocs, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables for Map and user location
+        window.map = null;
+        window.userLocation = null;
+        
+        // Firebase Instances and Auth
+        let app, auth, db;
+        window.db = null; // Expose for use in non-module script
+        window.auth = null;
+        window.currentUserId = null;
+        window.currentAppId = null;
+        
+        // Configuration
+        const OVERPASS_API_URL = 'https://overpass-api.de/api/interpreter';
+        const GEMINI_MODEL = 'gemini-2.5-flash-preview-05-20';
+        const API_KEY = ""; // Canvas will automatically provide the API key
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${API_KEY}`;
+        
+        // --- Firebase Initialization ---
+        
+        async function initializeFirebase() {
+            setLogLevel('debug'); // Enable detailed Firestore logging
+
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+            const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+            const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : undefined;
+
+            if (!firebaseConfig.apiKey) {
+                console.error("Firebase config is missing API key. Cannot initialize Firestore/Auth.");
+                document.getElementById('auth-status').textContent = "Auth Status: Error (Config Missing)";
+                return;
+            }
+
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+            
+            // Expose for global use
+            window.db = db;
+            window.auth = auth;
+            window.currentAppId = appId;
+
+            const authStatusEl = document.getElementById('auth-status');
+
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    window.currentUserId = user.uid;
+                    authStatusEl.textContent = `Auth Status: Logged in (User: ${user.uid.substring(0, 8)}...)`;
+                } else {
+                    // Sign in with custom token or anonymously if token is missing
+                    try {
+                         if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } else {
+                            await signInAnonymously(auth);
+                        }
+                    } catch (error) {
+                        console.error("Firebase sign-in failed:", error);
+                        authStatusEl.textContent = "Auth Status: Failed to sign in";
+                    }
+                }
+            });
+        }
+        
+        // Define paths
+        window.REVIEWS_COLLECTION_PATH = (appId) => `/artifacts/${appId}/public/data/user_cafe_ratings`;
+
+        initializeFirebase();
+
+        // --- Expose Global Functions for Non-Module Script ---
+
+        window.fetchRealReviews = async function(cafe) {
+            // 1. Fetch External/Web Review (Gemini)
+            const cafeName = cafe.name || 'a nearby cafe';
+            const searchContext = cafe.tags['addr:street'] ? `near ${cafe.tags['addr:street']}` : `at coordinates ${cafe.lat.toFixed(4)}, ${cafe.lon.toFixed(4)}`;
+
+            const userQuery = `Find the current public review rating and total number of reviews for the coffee shop named "${cafeName}" ${searchContext}.`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                tools: [{ "google_search": {} }],
+                systemInstruction: {
+                    parts: [{ text: "Act as a data extractor. You must respond ONLY with a JSON object conforming to the schema. If you cannot find a specific number, use 0 for reviewCount and 0.0 for rating. Ensure the rating is returned as a number with one decimal point." }]
+                },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            "rating": { "type": "NUMBER", "description": "The public rating, e.g., 4.5. Must be between 0.0 and 5.0." },
+                            "reviewCount": { "type": "INTEGER", "description": "The total number of reviews, e.g., 150." }
+                        },
+                        required: ["rating", "reviewCount"]
+                    }
+                }
+            };
+            
+            try {
+                const response = await window.fetchWithRetry(GEMINI_API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await response.json();
+                
+                const candidate = result.candidates?.[0];
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    const jsonString = candidate.content.parts[0].text;
+                    const reviewData = JSON.parse(jsonString);
+
+                    cafe.geminiRating = parseFloat(reviewData.rating.toFixed(1)) || 0.0;
+                    cafe.geminiReviewCount = reviewData.reviewCount || 0;
+                } else {
+                    cafe.geminiRating = 0.0;
+                    cafe.geminiReviewCount = 0;
+                }
+            } catch (error) {
+                console.error(`Gemini fetch failed for ${cafeName}:`, error);
+                cafe.geminiRating = 0.0;
+                cafe.geminiReviewCount = 0;
+            }
+            
+            // 2. Fetch User-Submitted Reviews (Firestore)
+            await window.fetchUserReviews(cafe);
+        }
+
+        window.fetchUserReviews = async function(cafe) {
+             if (!window.db || !window.currentUserId) {
+                cafe.userRating = 0;
+                cafe.avgUserRating = 0;
+                cafe.totalUserReviews = 0;
+                window.updateCafeElement(cafe);
+                return;
+            }
+
+            const reviewsRef = collection(window.db, window.REVIEWS_COLLECTION_PATH(window.currentAppId));
+            const q = query(reviewsRef, where("cafeId", "==", String(cafe.osmId)));
+
+            // Use onSnapshot to listen for real-time changes
+            onSnapshot(q, (snapshot) => {
+                let totalRating = 0;
+                let reviewCount = 0;
+                let userRating = 0; // The rating given by the current user
+
+                snapshot.forEach(doc => {
+                    const review = doc.data();
+                    if (review.rating && review.rating >= 1 && review.rating <= 5) {
+                        totalRating += review.rating;
+                        reviewCount++;
+                        if (review.userId === window.currentUserId) {
+                            userRating = review.rating;
+                        }
+                    }
+                });
+
+                cafe.userRating = userRating;
+                cafe.totalUserReviews = reviewCount;
+                cafe.avgUserRating = reviewCount > 0 ? (totalRating / reviewCount) : 0;
+                
+                // Final update of UI element
+                window.updateCafeElement(cafe);
+
+            }, (error) => {
+                console.error("Firestore reviews snapshot failed:", error);
+                // Fallback to 0 on error
+                cafe.userRating = 0;
+                cafe.avgUserRating = 0;
+                cafe.totalUserReviews = 0;
+                window.updateCafeElement(cafe);
+            });
+        }
+        
+        window.submitReview = async function(cafe, rating, comment) {
+            if (!window.db || !window.currentUserId) {
+                window.displayError("Authentication not ready. Please wait a moment and try again.");
+                return false;
+            }
+            
+            // Document ID is a combination of userId and cafeId to ensure uniqueness per user/cafe pair
+            const reviewDocId = `${window.currentUserId}_${cafe.osmId}`;
+            const reviewRef = doc(window.db, window.REVIEWS_COLLECTION_PATH(window.currentAppId), reviewDocId);
+
+            const reviewData = {
+                cafeId: String(cafe.osmId),
+                cafeName: cafe.name,
+                userId: window.currentUserId,
+                rating: parseInt(rating),
+                comment: comment,
+                timestamp: serverTimestamp()
+            };
+            
+            try {
+                await setDoc(reviewRef, reviewData);
+                window.displayMessage("Review submitted successfully!", 'success');
+                // The onSnapshot listener handles the UI update
+                return true;
+            } catch (error) {
+                console.error("Error submitting review:", error);
+                window.displayError("Failed to submit review due to a database error.");
+                return false;
+            }
+        }
+        
+        window.geocodeAddress = async function(address) {
+            const geocodeQuery = `Find the latitude and longitude coordinates for the address: "${address}".`;
+            const payload = {
+                contents: [{ parts: [{ text: geocodeQuery }] }],
+                tools: [{ "google_search": {} }],
+                systemInstruction: {
+                    parts: [{ text: "Act as a geocoding service. You must respond ONLY with a JSON object conforming to the schema. If the address cannot be found, set latitude and longitude to null." }]
+                },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            "latitude": { "type": "NUMBER", "description": "The latitude coordinate." },
+                            "longitude": { "type": "NUMBER", "description": "The longitude coordinate." }
+                        },
+                        required: ["latitude", "longitude"]
+                    }
+                }
+            };
+            
+            try {
+                const response = await window.fetchWithRetry(GEMINI_API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await response.json();
+                
+                const candidate = result.candidates?.[0];
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    const jsonString = candidate.content.parts[0].text;
+                    const coords = JSON.parse(jsonString);
+                    
+                    if (coords.latitude !== null && coords.longitude !== null && typeof coords.latitude === 'number' && typeof coords.longitude === 'number') {
+                        return { lat: coords.latitude, lng: coords.longitude };
+                    }
+                }
+                return null; 
+            } catch (error) {
+                console.error("Geocoding failed via Gemini API:", error);
+                return null;
+            }
+        }
+        
+    </script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+    <script>
+        // --- Configuration Constants ---
+        // Increased radius to 3000m (3km) as requested
+        const CAFE_SEARCH_RADIUS = 3000; 
+        const MAP_INITIAL_ZOOM = 13; // Adjusted zoom level for a 3km search area
+        
+        // DOM Elements
+        const btn = document.getElementById('getLocationBtn');
+        const statusDiv = document.getElementById('status');
+        const messageBox = document.getElementById('messageBox');
+        const mapPlaceholder = document.getElementById('map-placeholder');
+        const cafeList = document.getElementById('cafeList');
+        const cafeCountSpan = document.getElementById('cafeCount');
+        const addressInput = document.getElementById('addressInput');
+        
+        // Modal Elements
+        const reviewModal = document.getElementById('reviewModal');
+        const modalContent = document.getElementById('modalContent');
+        const modalCafeName = document.getElementById('modalCafeName');
+        const modalCafeAddress = document.getElementById('modalCafeAddress');
+        const reviewForm = document.getElementById('reviewForm');
+        const closeModalBtn = document.getElementById('closeModalBtn');
+        const reviewComment = document.getElementById('reviewComment');
+        const modalReviewStatus = document.getElementById('modalReviewStatus');
+        
+        let currentCafeForReview = null;
+        let allCafes = [];
+
+        // Storage for markers
+        const cafeMarkers = new Map(); 
+
+        // Define the custom Leaflet icon for cafes
+        const cafeIcon = L.divIcon({
+            className: 'cafe-marker-icon',
+            html: '<span>☕</span>', 
+            iconSize: [30, 30],
+            iconAnchor: [15, 30]
+        });
+
+        // --- Data Helpers for Address and Reviews ---
+
+        function formatAddress(tags) {
+            const house = tags['addr:housenumber'] || '';
+            const street = tags['addr:street'] || '';
+            const postcode = tags['addr:postcode'] || '';
+            const city = tags['addr:city'] || '';
+            const line1 = (house && street) ? `${house} ${street}` : street;
+            const line2 = (postcode && city) ? `${postcode} ${postcode ? ', ' : ''}${city}` : city;
+            const parts = [line1, line2].filter(p => p);
+            return parts.join(', ') || 'Full address details not available';
+        }
+        
+        function getStarRatingHtml(rating, small = false) {
+            if (typeof rating === 'string' || rating < 0.5) {
+                return `<span class="text-gray-400">?</span>`;
+            }
+            const fullStar = '★';
+            const stars = [];
+            const roundedRating = Math.round(rating * 2) / 2; 
+
+            for (let i = 1; i <= 5; i++) {
+                if (i <= roundedRating) {
+                    stars.push(`<span class="text-yellow-500">${fullStar}</span>`);
+                } else if (i - 0.5 === roundedRating) {
+                    // Simplified half star by using opacity on a full star
+                    stars.push(`<span class="text-yellow-500 opacity-60">${fullStar}</span>`);
+                } else {
+                    stars.push(`<span class="text-gray-300">${fullStar}</span>`);
+                }
+            }
+            // Use a specific class to adjust size if needed
+            const sizeClass = small ? 'text-sm' : 'star-rating';
+            return `<span class="${sizeClass}">${stars.join('')}</span>`;
+        }
+        
+        // --- Utility Functions (for UI updates) ---
+
+        function clearUI(keepMessage = false) {
+            statusDiv.classList.add('hidden');
+            if (!keepMessage) {
+                messageBox.classList.add('hidden');
+                messageBox.textContent = '';
+                messageBox.className = 'p-3 mt-4 text-sm rounded-lg text-center hidden'; // Reset classes
+            }
+        }
+
+        function displayError(msg) {
+            clearUI();
+            messageBox.textContent = msg;
+            messageBox.classList.remove('hidden');
+            messageBox.classList.add('bg-red-100', 'text-red-700', 'border', 'border-red-300');
+        }
+
+        window.displayError = displayError; // Expose to module script
+
+        function displayMessage(msg, type = 'info', keepStatus = false) {
+            if (!keepStatus) clearUI();
+            messageBox.textContent = msg;
+            messageBox.classList.remove('hidden');
+            if (type === 'info') {
+                messageBox.classList.add('bg-yellow-100', 'text-yellow-700', 'border', 'border-yellow-300');
+            } else if (type === 'success') {
+                 messageBox.classList.add('bg-green-100', 'text-green-700', 'border', 'border-green-300');
+            }
+        }
+
+        window.displayMessage = displayMessage; // Expose to module script
+
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371e3; 
+            const toRad = (deg) => deg * Math.PI / 180;
+            const phi1 = toRad(lat1);
+            const phi2 = toRad(lat2);
+            const deltaPhi = toRad(lat2 - lat1);
+            const deltaLambda = toRad(lon2 - lon1);
+            const a = Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+                      Math.cos(phi1) * Math.cos(phi2) *
+                      Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return R * c; // Distance in meters
+        }
+
+        // Exposed fetch utility with exponential backoff
+        window.fetchWithRetry = async function(url, options = {}, retries = 3) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (!response.ok) {
+                        const errorText = await response.text();
+                        throw new Error(`HTTP error! status: ${response.status}. Body: ${errorText.substring(0, 100)}...`);
+                    }
+                    return response;
+                } catch (error) {
+                    // Suppress error logging on retry
+                    if (i === retries - 1) { 
+                        throw error;
+                    }
+                    const delay = Math.pow(2, i) * 1000; 
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+        
+        /** * Creates the HTML structure for a single cafe list item. */
+        function createCafeListItem(cafe) {
+            const cafeName = cafe.name || 'Unnamed Cafe'; 
+            const distance = Math.round(calculateDistance(window.userLocation.lat, window.userLocation.lng, cafe.lat, cafe.lon));
+            cafe.distance = distance; // Save distance back to the object
+            const listId = `cafe-list-item-${cafe.osmId}`;
+
+            const li = document.createElement('li');
+            li.id = listId;
+            li.className = 'cafe-item p-3 border-b last:border-b-0 flex flex-col sm:flex-row justify-between items-start sm:items-center transition duration-100 rounded-lg';
+            
+            // Initial Review Status (Gemini Loading)
+            const reviewStatus = `
+                <div id="review-status-${cafe.osmId}" class="review-status-container mt-1">
+                    <div class="text-xs text-gray-400 italic flex items-center">
+                        <svg class="animate-spin h-3 w-3 text-indigo-400 mr-1" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                        Fetching External Reviews...
+                    </div>
+                </div>
+            `;
+            
+            // Main content
+            const content = `
+                <div class="flex items-start space-x-3 w-full sm:w-auto mb-2 sm:mb-0">
+                    <span class="text-lg text-indigo-500 flex-shrink-0 mt-1">☕</span>
+                    <div class="flex-grow">
+                        <p class="font-semibold text-gray-800">${cafeName}</p>
+                        <p class="text-xs text-gray-500 mb-1">${formatAddress(cafe.tags)}</p>
+                        ${reviewStatus}
+                    </div>
+                </div>
+                <div class="flex items-center space-x-2 flex-shrink-0">
+                    <button data-osm-id="${cafe.osmId}" class="directions-btn text-xs px-3 py-1 bg-green-500 text-white rounded-full hover:bg-green-600 transition">
+                        Get Directions
+                    </button>
+                    <button data-osm-id="${cafe.osmId}" class="review-btn text-xs px-3 py-1 bg-yellow-500 text-white rounded-full hover:bg-yellow-600 transition">
+                        Review
+                    </button>
+                    <div class="text-sm font-bold text-indigo-600">${distance}m</div>
+                </div>
+            `;
+            li.innerHTML = content;
+            
+            // Add click handler for map centering
+            li.querySelector('.flex-grow').addEventListener('click', () => {
+                if (window.map) {
+                    window.map.panTo([cafe.lat, cafe.lon]);
+                    const marker = cafeMarkers.get(cafe.osmId);
+                    if (marker) {
+                        marker.openPopup();
+                    }
+                }
+            });
+            
+            // Add Review button handler
+            li.querySelector('.review-btn').addEventListener('click', () => {
+                showReviewModal(cafe);
+            });
+
+            // Add Directions button handler
+            li.querySelector('.directions-btn').addEventListener('click', () => {
+                openDirections(cafe);
+            });
+
+            return li;
+        }
+
+        function updateCafeList(cafes) {
+            cafeList.innerHTML = '';
+            cafeCountSpan.textContent = cafes.length;
+
+            if (cafes.length === 0) {
+                 cafeList.innerHTML = `<li class="text-gray-500 text-center py-4 border-dashed border-2 border-gray-200 rounded-lg">No cafes found within ${CAFE_SEARCH_RADIUS/1000}km.</li>`;
+                 return;
+            }
+
+            cafes.forEach(cafe => {
+                cafeList.appendChild(createCafeListItem(cafe));
+            });
+        }
+        
+        /** Dynamically updates a single list item and its marker popup with all review data */
+        window.updateCafeElement = function(cafe) {
+            // 1. Update List Item
+            const listElement = document.getElementById(`cafe-list-item-${cafe.osmId}`);
+            if (listElement) {
+                const reviewContainer = listElement.querySelector(`#review-status-${cafe.osmId}`);
+                if (reviewContainer) {
+                    
+                    let content = '';
+
+                    // Display External (Gemini) Rating
+                    const geminiStars = getStarRatingHtml(cafe.geminiRating);
+                    content += `
+                        <div class="flex items-center text-xs">
+                            <span class="mr-1">${geminiStars}</span>
+                            <span class="font-bold text-yellow-700 mr-2">${cafe.geminiRating.toFixed(1)}</span>
+                            <span class="text-gray-400">(${cafe.geminiReviewCount} External Reviews)</span>
+                        </div>
+                    `;
+                    
+                    // Display User-Submitted Rating (if available)
+                    if (cafe.totalUserReviews > 0) {
+                        const userStars = getStarRatingHtml(cafe.avgUserRating);
+                        const myRatingText = cafe.userRating > 0 ? `(Your Rating: ${cafe.userRating}★)` : '';
+                        content += `
+                            <div class="flex items-center text-xs mt-1 text-indigo-600">
+                                <span class="mr-1">${userStars}</span>
+                                <span class="font-bold text-indigo-700 mr-2">${cafe.avgUserRating.toFixed(1)}</span>
+                                <span class="text-gray-500">(${cafe.totalUserReviews} User Reviews) ${myRatingText}</span>
+                            </div>
+                        `;
+                    } else if (window.currentUserId) {
+                         content += `<div class="text-xs text-gray-500 mt-1">Be the first to leave a user review!</div>`;
+                    }
+
+                    reviewContainer.innerHTML = content;
+                }
+            }
+
+            // 2. Update Map Marker Popup
+            const marker = cafeMarkers.get(cafe.osmId);
+            if (marker) {
+                const cafeName = cafe.name || 'Unnamed Cafe';
+                const cafeAddress = formatAddress(cafe.tags);
+                const geminiStars = getStarRatingHtml(cafe.geminiRating, true);
+                
+                let userReviewSection = '';
+                if (cafe.totalUserReviews > 0) {
+                    const userStars = getStarRatingHtml(cafe.avgUserRating, true);
+                    const myRatingText = cafe.userRating > 0 ? `(You: ${cafe.userRating}★)` : '';
+                     userReviewSection = `
+                        <div class="flex items-center text-xs mt-1">
+                            <span class="mr-1">${userStars}</span>
+                            <span class="font-bold text-indigo-700 mr-2">${cafe.avgUserRating.toFixed(1)}</span>
+                            <span class="text-gray-500">${cafe.totalUserReviews} User Reviews ${myRatingText}</span>
+                        </div>
+                    `;
+                }
+
+
+                marker.setPopupContent(`
+                    <div class="p-1">
+                        <strong class="text-sm text-indigo-600">${cafeName}</strong>
+                        <p class="text-xs text-gray-500">${cafeAddress}</p>
+                        <div class="flex items-center text-xs mt-1">
+                            <span class="mr-1">${geminiStars}</span>
+                            <span class="font-bold text-yellow-700 mr-2">${cafe.geminiRating.toFixed(1)}</span>
+                            <span class="text-gray-400">${cafe.geminiReviewCount} External Reviews</span>
+                        </div>
+                        ${userReviewSection}
+                        <p class="text-xs text-green-500 mt-2">${cafe.distance}m away</p>
+                        <button onclick="showReviewModalFromPopup(${cafe.osmId})" class="text-xs mt-2 mr-2 px-2 py-1 bg-yellow-500 text-white rounded-md hover:bg-yellow-600 transition">Review</button>
+                        <button onclick="openDirectionsFromPopup(${cafe.osmId})" class="text-xs mt-2 px-2 py-1 bg-green-500 text-white rounded-md hover:bg-green-600 transition">Directions</button>
+                    </div>
+                `);
+            }
+        }
+        
+        // Helper function for map popup actions
+        window.showReviewModalFromPopup = function(osmId) {
+             const cafe = allCafes.find(c => String(c.osmId) === String(osmId));
+             if (cafe) showReviewModal(cafe);
+        }
+        
+        window.openDirectionsFromPopup = function(osmId) {
+             const cafe = allCafes.find(c => String(c.osmId) === String(osmId));
+             if (cafe) openDirections(cafe);
+        }
+
+        // --- Review Modal Logic ---
+
+        function showReviewModal(cafe) {
+            currentCafeForReview = cafe;
+            modalCafeName.textContent = cafe.name || 'Unnamed Cafe';
+            modalCafeAddress.textContent = formatAddress(cafe.tags);
+            reviewComment.value = '';
+            modalReviewStatus.classList.add('hidden');
+            
+            // Pre-select user's current rating if available
+            const currentRating = cafe.userRating || 0;
+            document.querySelectorAll('.rating-input input').forEach(input => {
+                input.checked = (parseInt(input.value) === currentRating);
+            });
+
+            reviewModal.classList.remove('hidden');
+            // Animate in
+            setTimeout(() => {
+                modalContent.classList.remove('opacity-0', 'scale-95');
+                modalContent.classList.add('opacity-100', 'scale-100');
+            }, 10);
+        }
+
+        function hideReviewModal() {
+            modalContent.classList.remove('opacity-100', 'scale-100');
+            modalContent.classList.add('opacity-0', 'scale-95');
+            setTimeout(() => {
+                reviewModal.classList.add('hidden');
+            }, 300);
+            currentCafeForReview = null;
+        }
+
+        reviewForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const ratingInput = document.querySelector('.rating-input input:checked');
+            const rating = ratingInput ? ratingInput.value : null;
+            const comment = reviewComment.value.trim();
+
+            if (!rating) {
+                modalReviewStatus.textContent = "Please select a star rating.";
+                modalReviewStatus.classList.remove('hidden');
+                return;
+            }
+            
+            // Ensure submitReview is available from the module scope
+            if (window.submitReview && await window.submitReview(currentCafeForReview, rating, comment)) {
+                hideReviewModal();
+            } else {
+                 modalReviewStatus.textContent = "Error submitting review. Check console for details.";
+                 modalReviewStatus.classList.remove('hidden');
+            }
+        });
+
+        closeModalBtn.addEventListener('click', hideReviewModal);
+        reviewModal.addEventListener('click', (e) => {
+            if (e.target === reviewModal) {
+                hideReviewModal();
+            }
+        });
+
+        // --- Directions Logic ---
+        function openDirections(cafe) {
+            if (!window.userLocation || !cafe.lat || !cafe.lon) {
+                displayError("Cannot get directions: User or Cafe location is missing.");
+                return;
+            }
+            
+            const originLat = window.userLocation.lat;
+            const originLng = window.userLocation.lng;
+            const destLat = cafe.lat;
+            const destLng = cafe.lon;
+
+            // Google Maps URL format for directions:
+            const directionsUrl = `https://www.google.com/maps/dir/?api=1&origin=${originLat},${originLng}&destination=${destLat},${destLng}&travelmode=walking`;
+            
+            window.open(directionsUrl, '_blank');
+        }
+
+        // --- Map and Places Logic ---
+
+        function initMap(location) {
+            window.userLocation = location;
+            mapPlaceholder.style.display = 'none';
+
+            if (window.map) {
+                window.map.remove();
+            }
+
+            cafeMarkers.clear();
+
+            // Use the adjusted zoom level
+            window.map = L.map('map').setView([window.userLocation.lat, window.userLocation.lng], MAP_INITIAL_ZOOM);
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(window.map);
+
+            const userIcon = L.divIcon({
+                className: 'user-marker-icon',
+                html: '<div class="dot"></div>',
+                iconSize: [22, 22],
+                iconAnchor: [11, 11]
+            });
+
+            L.marker([window.userLocation.lat, window.userLocation.lng], { icon: userIcon, title: 'Your Search Location' })
+                .addTo(window.map)
+                .bindPopup('<b>Your Search Location</b><br>Lat: ' + window.userLocation.lat.toFixed(4) + '<br>Lng: ' + window.userLocation.lng.toFixed(4))
+                .openPopup();
+
+            findCafes(window.userLocation);
+        }
+
+        async function findCafes(location) {
+            const query = `
+                [out:json];
+                node(around:${CAFE_SEARCH_RADIUS}, ${location.lat}, ${location.lng})[amenity=cafe];
+                out center;
+            `;
+            
+            const requestOptions = {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `data=${encodeURIComponent(query)}`
+            };
+
+            try {
+                const response = await window.fetchWithRetry('https://overpass-api.de/api/interpreter', requestOptions);
+                const data = await response.json();
+
+                clearUI(true); 
+                allCafes = []; // Clear global cafe storage
+
+                if (data.elements && data.elements.length > 0) {
+                    
+                    allCafes = data.elements
+                        .filter(el => el.lat && el.lon)
+                        .map(place => ({
+                            lat: place.lat,
+                            lon: place.lon,
+                            name: place.tags.name || 'Unnamed Cafe',
+                            tags: place.tags, 
+                            distance: 0, // Calculated in createCafeListItem
+                            osmId: place.id, 
+                            geminiRating: 'Loading...', 
+                            geminiReviewCount: '...',
+                            userRating: 0,
+                            avgUserRating: 0,
+                            totalUserReviews: 0,
+                        }))
+                        .sort((a, b) => calculateDistance(location.lat, location.lng, a.lat, a.lon) - calculateDistance(location.lat, location.lng, b.lat, b.lon));
+
+                    displayMessage(`Found ${allCafes.length} cafes within ${CAFE_SEARCH_RADIUS/1000}km! Initializing map and fetching reviews...`, 'info');
+                    
+                    allCafes.forEach(cafe => createMarker(cafe));
+                    updateCafeList(allCafes);
+
+                    allCafes.forEach(cafe => window.fetchRealReviews(cafe));
+
+                } else {
+                    displayMessage(`No cafes found within ${CAFE_SEARCH_RADIUS/1000}km.`, 'info');
+                    updateCafeList([]);
+                }
+
+            } catch (error) {
+                console.error("Overpass API search failed:", error);
+                displayError(`Search failed. The map is loaded, but the location service is unavailable. (${error.message})`);
+                updateCafeList([]);
+            }
+        }
+        
+        function createMarker(cafe) {
+            if (!window.map || !cafe.lat || !cafe.lon) return;
+            
+            const cafeName = cafe.name || 'Unnamed Cafe';
+            const cafeAddress = formatAddress(cafe.tags); 
+
+            const initialPopupContent = `
+                <div class="p-1">
+                    <strong class="text-sm text-indigo-600">${cafeName}</strong>
+                    <p class="text-xs text-gray-500">${cafeAddress}</p>
+                    <div class="flex items-center text-xs mt-1 mb-1 text-gray-500">
+                        <svg class="animate-spin h-3 w-3 text-indigo-400 mr-1" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                        Fetching reviews...
+                    </div>
+                    <p class="text-xs text-green-500">${cafe.distance}m away</p>
+                </div>
+            `;
+
+            const marker = L.marker([cafe.lat, cafe.lon], { icon: cafeIcon, title: cafeName })
+                .addTo(window.map)
+                .bindPopup(initialPopupContent);
+            
+            cafeMarkers.set(cafe.osmId, marker);
+        }
+
+        // --- Geolocation Logic ---
+        
+        function success(position) {
+            statusDiv.classList.add('hidden');
+            const lat = position.coords.latitude;
+            const lng = position.coords.longitude;
+            const location = { lat: lat, lng: lng };
+            displayMessage('Browser location found! Initializing map and searching for cafes...', 'info', true);
+            initMap(location);
+        }
+
+        function error(err) {
+            statusDiv.classList.add('hidden');
+            let errorMessage;
+            switch (err.code) {
+                case err.PERMISSION_DENIED:
+                    errorMessage = "Access Denied: You must grant location permission to find nearby cafes.";
+                    break;
+                case err.POSITION_UNAVAILABLE:
+                    errorMessage = "Location Unavailable: Your position could not be determined. Try entering an address manually.";
+                    break;
+                case err.TIMEOUT:
+                    errorMessage = "Request Timeout: Failed to get location in time.";
+                    break;
+                default:
+                    errorMessage = `An unknown error occurred (${err.code}): ${err.message}`;
+            }
+            displayError(errorMessage + " Please enter an address manually.");
+        }
+
+        async function getLocation() { // Made asynchronous to handle geocoding
+            if (window.map) {
+               window.map.remove();
+               window.map = null;
+               mapPlaceholder.style.display = 'flex';
+            }
+            cafeList.innerHTML = '<li class="text-center text-gray-400 py-4">Searching...</li>';
+            cafeCountSpan.textContent = '...';
+            clearUI();
+
+            const address = addressInput.value.trim();
+            
+            // 1. Check for manual address override
+            if (address) {
+                statusDiv.classList.remove('hidden');
+                statusDiv.innerHTML = `<svg class="animate-spin h-5 w-5 text-indigo-500 inline-block mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>Geocoding address and searching for cafes...`;
+
+                // window.geocodeAddress is available from the module script
+                const location = window.geocodeAddress ? await window.geocodeAddress(address) : null;
+
+                if (location) {
+                    displayMessage(`Using **Manual Address** location (${address}) to initialize map and search.`, 'info');
+                    initMap(location);
+                } else {
+                    displayError("Could not find coordinates for the entered address. Please try a more specific address or rely on browser location.");
+                    statusDiv.classList.add('hidden');
+                }
+                return;
+            }
+
+            // 2. Fallback to browser Geolocation
+            if (navigator.geolocation) {
+                statusDiv.classList.remove('hidden');
+                statusDiv.innerHTML = `<svg class="animate-spin h-5 w-5 text-indigo-500 inline-block mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>Locating and searching for cafes on OpenStreetMap...`;
+                displayMessage('No manual address entered. Requesting browser permission to get your location...', 'info');
+
+                const options = {
+                    enableHighAccuracy: true,
+                    timeout: 7000, 
+                    maximumAge: 0   
+                };
+
+                navigator.geolocation.getCurrentPosition(success, error, options);
+            } else {
+                displayError("Geolocation is not supported by this browser. Please enter an address manually.");
+            }
+        }
+
+        // --- Event Listener & Initial Setup ---
+        btn.addEventListener('click', getLocation);
+        
+        displayMessage(`Ready! Search radius is set to ${CAFE_SEARCH_RADIUS/1000}km. Enter an address or use your browser location to start.`, 'info');
+    </script>
+</body>
+</html>
